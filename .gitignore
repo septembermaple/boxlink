@@ -1,0 +1,13 @@
+# .NET 构建产物
+bin/
+obj/
+*.user
+publish/
+
+# 逆向提取物与本地依赖（不入库）
+third_party/
+tools/packages/
+
+# 工作区产物
+.trae/
+.screenshots/

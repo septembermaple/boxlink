@@ -1,0 +1,20 @@
+<Window x:Class="BoxLink.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BoxLink 远程协助客户端"
+        Width="1200" Height="800" MinWidth="980" MinHeight="640"
+        WindowStartupLocation="CenterScreen">
+    <DockPanel LastChildFill="True">
+        <TabControl TabStripPlacement="Top">
+            <TabItem Header="项目连接">
+                <views:ProjectsView xmlns:views="clr-namespace:BoxLink.Views"/>
+            </TabItem>
+            <TabItem Header="透传">
+                <views:RemoteAssistView xmlns:views="clr-namespace:BoxLink.Views"/>
+            </TabItem>
+            <TabItem Header="全局设置">
+                <views:GlobalSettingsView xmlns:views="clr-namespace:BoxLink.Views"/>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

@@ -1,0 +1,196 @@
+<UserControl x:Class="BoxLink.Views.RemoteAssistView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:BoxLink.Converters"
+             xmlns:m="clr-namespace:BoxLink.Models">
+    <UserControl.Resources>
+        <c:OnlineStateToBrushConverter x:Key="OnlineBrush"/>
+        <c:TunnelStateToBrushConverter x:Key="TunnelBrush"/>
+        <c:BoolToVisibilityConverter x:Key="BoolToVis"/>
+        <x:Array x:Key="SvcTypes" Type="sys:String"
+                 xmlns:sys="clr-namespace:System;assembly=mscorlib">
+            <sys:String>SSH</sys:String>
+            <sys:String>SFTP</sys:String>
+            <sys:String>TELNET</sys:String>
+            <sys:String>HTTP</sys:String>
+            <sys:String>HTTPS</sys:String>
+            <sys:String>RDP</sys:String>
+            <sys:String>FTP</sys:String>
+            <sys:String>ADB</sys:String>
+            <sys:String>TFTP</sys:String>
+            <sys:String>RTSP</sys:String>
+        </x:Array>
+    </UserControl.Resources>
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>  <!-- 0 过滤条 -->
+            <RowDefinition Height="*"/>     <!-- 1 设备列表 -->
+            <RowDefinition Height="Auto"/>  <!-- 2 隧道面板 -->
+            <RowDefinition Height="170"/>   <!-- 3 隧道列表 -->
+            <RowDefinition Height="130"/>   <!-- 4 日志 -->
+        </Grid.RowDefinitions>
+
+        <!-- 0 过滤条（凭据统一使用『全局设置-阿里云连接设置』） -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="设备名称" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <TextBox x:Name="TbSearch" Width="180" VerticalAlignment="Center"
+                         Text="{Binding SearchKeyword, UpdateSourceTrigger=PropertyChanged}"
+                         KeyDown="TbSearch_KeyDown" ToolTip="输入关键字跨产品搜索设备（与原软件一致）"/>
+                <Button Content="搜索" Command="{Binding QueryDevicesCommand}" Margin="6,0,0,0" Padding="10,3"/>
+                <TextBlock Text="  或按产品浏览:" VerticalAlignment="Center" Margin="12,0,4,0"/>
+                <ComboBox x:Name="CbProducts" Width="220"
+                          ItemsSource="{Binding Products}"
+                          SelectedItem="{Binding SelectedProduct}"
+                          DisplayMemberPath="ProductName"/>
+                <Button Content="查询该产品" Command="{Binding QueryDevicesCommand}" Margin="6,0,0,0" Padding="10,3"/>
+                <Button Content="◀" Command="{Binding PrevPageCommand}" Margin="8,0,0,0" Padding="6,3"/>
+                <Button Content="▶" Command="{Binding NextPageCommand}" Margin="4,0,0,0" Padding="6,3"/>
+                <TextBlock Text="{Binding PageInfo}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+            </StackPanel>
+            <TextBlock Grid.Column="2" Text="{Binding StatusBar}" VerticalAlignment="Center" FontStyle="Italic"
+                       Foreground="#666" Margin="8,0,0,0"/>
+        </Grid>
+
+        <!-- 1 设备列表 -->
+        <DataGrid Grid.Row="1" Margin="0,6,0,0"
+                  ItemsSource="{Binding Devices}"
+                  SelectedItem="{Binding SelectedDevice}"
+                  IsReadOnly="True" AutoGenerateColumns="False"
+                  CanUserAddRows="False" GridLinesVisibility="Horizontal"
+                  HeadersVisibility="Column" SelectionMode="Single">
+            <DataGrid.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="开启运维通道"
+                              Command="{Binding EnableOpsChannelCommand}"
+                              CommandParameter="{Binding SelectedDevice}"/>
+                    <MenuItem x:Name="MiDisableOps" Header="关闭运维通道"
+                              IsEnabled="{Binding SelectedDevice.IsOnline, FallbackValue=false}"
+                              Command="{Binding DisableOpsChannelCommand}"
+                              CommandParameter="{Binding SelectedDevice}"/>
+                </ContextMenu>
+            </DataGrid.ContextMenu>
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Header="数据通道" Width="72">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="9" Height="9" Margin="6,0,4,0"
+                                         Fill="{Binding IsOnline, Converter={StaticResource OnlineBrush}}"/>
+                                <TextBlock Text="{Binding Status}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="运维通道" Width="72">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal"
+                                        ToolTip="右键设备行可开启/关闭运维通道">
+                                <Ellipse Width="9" Height="9" Margin="6,0,4,0"
+                                         Fill="{Binding IsRemoteDebugOn, Converter={StaticResource OnlineBrush}}"/>
+                                <TextBlock Text="{Binding StatusRemoteDebug}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="设备名称" Binding="{Binding DeviceName}" Width="170"/>
+                <DataGridTextColumn Header="ProductKey" Binding="{Binding ProductKey}" Width="130"/>
+                <DataGridTextColumn Header="产品" Binding="{Binding ProductName}" Width="110"/>
+                <DataGridTextColumn Header="备注" Binding="{Binding NickName}" Width="110"/>
+                <DataGridTextColumn Header="最近上线" Binding="{Binding LastOnlineTime}" Width="150"/>
+                <DataGridTextColumn Header="类型" Binding="{Binding NodeType}" Width="60"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- 2 新建隧道面板 -->
+        <Expander Grid.Row="2" Header="新建隧道（透传）" IsExpanded="{Binding TunnelPanelOpen}" Margin="0,6,0,0" Padding="4">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="设备" VerticalAlignment="Center"/>
+                    <TextBox Width="180" Text="{Binding TunnelDeviceName, UpdateSourceTrigger=PropertyChanged}"/>
+                    <TextBlock Text="ProductKey" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                    <TextBox Width="140" Text="{Binding TunnelProductKey, UpdateSourceTrigger=PropertyChanged}"/>
+                    <TextBlock Text="设备已配置服务" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                    <ComboBox x:Name="CbServices" Width="280"
+                              ItemsSource="{Binding DeviceServices}"
+                              SelectedItem="{Binding SelectedService}"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0">
+                    <TextBlock Text="服务类型" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="CbServiceType" Width="90"
+                              SelectedItem="{Binding ServiceType}"
+                              ItemsSource="{StaticResource SvcTypes}"/>
+                    <TextBlock Text="目标IP" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                    <TextBox Width="110" Text="{Binding ServiceIp, UpdateSourceTrigger=PropertyChanged}"/>
+                    <TextBlock Text="端口" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                    <TextBox Width="60" Text="{Binding ServicePort, UpdateSourceTrigger=PropertyChanged}"/>
+                    <TextBlock Text="本地端口(留空自动)" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                    <TextBox Width="70" Text="{Binding LocalPort, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Button Content="建立隧道" Command="{Binding CreateTunnelCommand}" Margin="10,0,0,0" Padding="12,3"
+                            FontWeight="Bold"/>
+                </StackPanel>
+            </StackPanel>
+        </Expander>
+
+        <!-- 3 隧道列表 -->
+        <GroupBox Grid.Row="3" Header="活动隧道" Margin="0,6,0,0" Padding="4">
+            <ListView ItemsSource="{Binding Tunnels}" SelectionMode="Single">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="90"/>
+                                <ColumnDefinition Width="70"/>
+                                <ColumnDefinition Width="130"/>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="9" Height="9" Margin="0,0,4,0"
+                                         Fill="{Binding State, Converter={StaticResource TunnelBrush}}"/>
+                                <TextBlock Text="{Binding StateText}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding Device}" VerticalAlignment="Center" FontWeight="Medium"/>
+                            <TextBlock Grid.Column="2" Text="{Binding ServiceType}" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="3" Text="{Binding Target}" VerticalAlignment="Center"/>
+                            <Button Grid.Column="4" Content="{Binding LocalDisplay}" Command="{Binding CopyLocalCommand}"
+                                    VerticalAlignment="Center" Background="Transparent" BorderThickness="0"
+                                    FontFamily="Consolas" Cursor="Hand"
+                                    ToolTip="点击复制本地地址"/>
+                            <TextBlock Grid.Column="5" Text="{Binding StatusMessage}" VerticalAlignment="Center"
+                                       Foreground="#666" TextTrimming="CharacterEllipsis"/>
+                            <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="打开PuTTY" Command="{Binding OpenTerminalCommand}"
+                                        Visibility="{Binding CanOpenTerminal, Converter={StaticResource BoolToVis}}"
+                                        Margin="0,0,4,0" Padding="8,2"/>
+                                <Button Content="打开浏览器" Command="{Binding OpenBrowserCommand}"
+                                        Visibility="{Binding CanOpenBrowser, Converter={StaticResource BoolToVis}}"
+                                        Margin="0,0,4,0" Padding="8,2"/>
+                                <Button Content="停止" Command="{Binding StopCommand}"
+                                        Visibility="{Binding CanStop, Converter={StaticResource BoolToVis}}"
+                                        Margin="0,0,4,0" Padding="8,2"/>
+                                <TextBlock Text="{Binding StartTime}" VerticalAlignment="Center" Foreground="#999"/>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </GroupBox>
+
+        <!-- 4 日志 -->
+        <GroupBox Grid.Row="4" Header="日志" Margin="0,6,0,0" Padding="4">
+            <TextBox x:Name="TbLog" IsReadOnly="True" TextWrapping="NoWrap"
+                     FontFamily="Consolas" FontSize="11"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+        </GroupBox>
+    </Grid>
+</UserControl>

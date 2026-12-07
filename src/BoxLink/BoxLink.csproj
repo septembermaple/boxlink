@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>BoxLink</AssemblyName>
+    <RootNamespace>BoxLink</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>BoxLink 远程协助客户端</Product>
+    <AssemblyTitle>BoxLink 远程协助客户端</AssemblyTitle>
+    <Description>基于阿里云 IoT 远程协助通道的设备运维工具（复用 iotx_ssh_agent 内核）</Description>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 提取自原软件的 Go 隧道代理内核（详见 docs/AGENT_CONTRACT.md） -->
+    <EmbeddedResource Include="Assets\agent\iotx_ssh_agent.exe" LogicalName="BoxLink.agent.exe" />
+    <EmbeddedResource Include="Assets\agent\zoneinfo.zip" LogicalName="BoxLink.agent.zoneinfo.zip" />
+  </ItemGroup>
+
+</Project>
