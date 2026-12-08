@@ -96,7 +96,31 @@ public class NativeTunnelSession
             TcpClient client;
             try { client = await _listener!.AcceptTcpClientAsync(ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
-            catch { break; }
+            catch (Exception ex)
+            {
+                // 监听异常绝不能让隧道监听静默死亡——否则本地端口全部拒绝连接、
+                // 新会话无法建立（传输中的连接不受影响，表现为"能用但新连接被拒"）。
+                // 重建监听继续接受。
+                SetStatus($"本地监听异常（{FirstLine(ex.Message)}），重建监听");
+                try { _listener?.Stop(); } catch { }
+                while (!ct.IsCancellationRequested && !_stopping)
+                {
+                    try
+                    {
+                        _listener = new TcpListener(IPAddress.Loopback, LocalPort);
+                        _listener.Start();
+                        SetStatus($"本地监听已重建: 127.0.0.1:{LocalPort}");
+                        break;
+                    }
+                    catch (Exception ex2)
+                    {
+                        SetStatus($"重建监听失败（{FirstLine(ex2.Message)}），2s 后重试");
+                        try { await Task.Delay(2000, ct).ConfigureAwait(false); }
+                        catch (OperationCanceledException) { return; }
+                    }
+                }
+                continue;
+            }
             _ = HandleClientAsync(client, ct);
         }
     }
@@ -214,8 +238,9 @@ public class NativeTunnelSession
         var net = local.GetStream();
         var buf = new byte[8192];
 
-        // 下行空闲判定阈值（秒）：云端静默删会话的兜底自愈窗口
-        const int WatchdogIdleSeconds = 45;
+        // 下行空闲判定阈值（秒）：云端静默删会话的兜底自愈窗口。
+        // ServerAlive 保活间隔 10s（正常空闲峰值约 10s），取 60s = 连续 6 个保活周期无下行才判定
+        const int WatchdogIdleSeconds = 60;
 
         // 会话活性看门狗（每连接独立的下行时间戳）：
         // 云端会静默丢弃空闲会话（无 RELEASE/无 WSS Close，TCP 半开），中继僵死而无任何日志。
@@ -247,7 +272,14 @@ public class NativeTunnelSession
                 var msg = await ReadMessageAsync(ws, ct);
                 if (msg is null)
                 {
+                    // 返回 null 有两种情况：WSS 真正关闭 / 15s 读取超时。
+                    // ServerAlive 保活流量间隔可达 30s——超时但 WSS 仍存活时必须继续等待收帧；
+                    // 若在此退出循环，下方 local.Close() 会杀死健康的 SSH 传输连接（30s 断连元凶）
+                    if (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+                        continue;
                     if (FrameLog) _log.Info($"[frame{LogTag}] ↓ 会话关闭/读取结束");
+                    if (!ct.IsCancellationRequested)
+                        SetStatus($"云端 WebSocket 连接已关闭（{ws.State}）——断开本地 SSH 传输连接");
                     break;
                 }
                 var (bytes, type) = msg.Value;
@@ -278,6 +310,11 @@ public class NativeTunnelSession
                     continue;
                 }
             }
+
+            // WSS 已真正结束（关闭/中止/释放）：立即关闭本地连接，解除中继读阻塞。
+            //（ssh.exe 僵死时其套接字不会主动关闭，中继会一直卡在 net.ReadAsync 上，
+            //  表现为"运行中但零日志、访问无响应"——关闭本地连接让中继立即收尾）
+            try { local.Close(); } catch { }
         }, ct);
 
         try
@@ -293,6 +330,7 @@ public class NativeTunnelSession
         }
         catch (OperationCanceledException) { }
         catch (IOException) { }
+        catch (ObjectDisposedException) { }   // 看门狗/recvTask 关闭本地连接会中断挂起的读
 
         try { local.Close(); } catch { }
         try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None); } catch { }

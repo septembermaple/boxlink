@@ -3,6 +3,7 @@ bin/
 obj/
 *.user
 publish/
+*_wpftmp.csproj
 
 # 逆向提取物与本地依赖（不入库）
 third_party/

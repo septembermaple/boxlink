@@ -12,7 +12,8 @@ namespace BoxLink.Services;
 /// 端口转发优先用 Windows 自带 ssh.exe 子进程（-L 全端口，与手动验证过的稳定模式完全一致，
 /// 避免 SSH.NET 多通道并发竞态导致的大流量崩溃）；密钥由 BoxLink 自动生成并注入设备，
 /// 全程免密码。无 ssh.exe 时回退 SSH.NET ForwardedPortLocal。
-/// 内置自动重连：会话断开时自动重建整条链路，最多 5 次。
+/// 会话保活双层：ssh.exe ServerAlive(10s×120 容忍) + HTTP 流量探测，确保云端"空闲 15s 关会话"
+/// 的阈值永不触发（原软件即靠持续保活活动实现长连接）；断开时自动重建链路，最多 5 次。
 /// </summary>
 public class ProjectTunnelRunner
 {
@@ -40,6 +41,10 @@ public class ProjectTunnelRunner
     private string _keyPath = "";
     private string _pubKey = "";
     private int _kaProbeIdx;
+
+    // ssh.exe 输出尾部缓存（防管道阻塞 + 秒退诊断）
+    private readonly object _procTailLock = new();
+    private string _procTail = "";
 
     public string ProjectName { get; }
 
@@ -260,7 +265,12 @@ public class ProjectTunnelRunner
             ssh.Disconnect();
         }
 
-        // 启动 ssh.exe -N -L 全端口（BatchMode：密钥失败立即退出不挂起；ExitOnForwardFailure：绑定失败即退）
+        // 启动 ssh.exe -N -L 全端口。
+        // ServerAliveInterval=10：实测云端会关闭"无数据流量 >15s"的会话（用户日志铁证：空闲 15s 死、
+        // 活跃 103s 存活），必须保持 <15s 的上下行流量——手动命令 interval=30 能活是因为挂在原软件
+        // 代理（自带云端保活）上，我们的原生隧道必须自己产生流量。
+        // ServerAliveCountMax=120：容忍度 20 分钟（对齐用户手动命令的防误杀思路），瞬时抖动不杀进程；
+        // 真断开由看门狗（60s 无下行）主动断开触发自动重连。
         var args = new List<string>
         {
             "-i", _keyPath,
@@ -268,7 +278,7 @@ public class ProjectTunnelRunner
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=NUL",
             "-o", "ServerAliveInterval=10",
-            "-o", "ServerAliveCountMax=6",
+            "-o", "ServerAliveCountMax=120",
             "-o", "ExitOnForwardFailure=yes",
             "-N",
         };
@@ -294,12 +304,21 @@ public class ProjectTunnelRunner
         foreach (var a in args) psi.ArgumentList.Add(a);
         _sshProc = Process.Start(psi) ?? throw new Exception("ssh.exe 启动失败");
 
+        // 关键：持续排空 ssh.exe 的 stdout/stderr。ssh.exe 对"设备侧端口无服务"等转发失败
+        // 会向 stderr 写错误行（如 channel open failed），而管道缓冲区仅约 4KB——若不读取，
+        // 写满后 ssh.exe 将永久阻塞：进程存活但不再转发，表现正是"显示运行中、无日志、访问无响应"。
+        lock (_procTailLock) { _procTail = ""; }
+        _sshProc.OutputDataReceived += (_, e) => { if (e.Data is not null) AppendProcTail(e.Data); };
+        _sshProc.ErrorDataReceived += (_, e) => { if (e.Data is not null) AppendProcTail("[ssh] " + e.Data); };
+        _sshProc.BeginOutputReadLine();
+        _sshProc.BeginErrorReadLine();
+
         // 等 1.5s 确认未立即退出（认证失败/端口被占会秒退）
         await Task.Delay(1500, ct);
         if (_sshProc.HasExited)
         {
-            var err = "";
-            try { err = await _sshProc.StandardError.ReadToEndAsync(); } catch { }
+            string err;
+            lock (_procTailLock) { err = _procTail.TrimEnd(); }
             throw new Exception($"ssh.exe 退出(code={_sshProc.ExitCode}): {FirstLine(err)}");
         }
         _sshProc.Exited += (_, _) => { if (!_stopping) Status("ssh.exe 进程已退出"); };
@@ -366,10 +385,20 @@ public class ProjectTunnelRunner
         _pubKey = File.ReadAllText(_keyPath + ".pub").Trim();
     }
 
+    /// <summary>缓存 ssh.exe 输出尾部（最多约 4KB，供秒退诊断）。</summary>
+    private void AppendProcTail(string line)
+    {
+        lock (_procTailLock)
+        {
+            _procTail = (_procTail.Length > 4096 ? _procTail[1024..] : _procTail) + line + Environment.NewLine;
+        }
+    }
+
     /// <summary>
-    /// 保活：SSH.NET 模式用真实流量命令（true）每 10s 产生上下行；
-    /// ssh.exe 模式轮询探测绑定端口产生真实隧道流量（云端按下行活动判空闲）。
-    /// 检测到会话/进程死亡时自动重连。
+    /// 保活定时器（10s 一个 tick）。目标：会话永不进入"无流量 15s"状态（实测云端空闲 15s 即关会话）。
+    /// 流量来源双层：① ssh.exe ServerAlive(10s 间隔×120 次容忍) ② 下述 HTTP 流量探测，交织后约 5s/次。
+    /// 探测只产生流量、不做失败判定（失败=设备侧服务未启动，与链路无关，静默忽略）。
+    /// 死亡检测：进程退出 → 自动重连。SSH.NET 回退模式用 true 命令保活 + IsConnected 检测。
     /// </summary>
     private void StartKeepAlive()
     {
@@ -379,50 +408,37 @@ public class ProjectTunnelRunner
 
             if (_sshExeMode)
             {
-                // ssh.exe 模式：进程退出 → 重连；进程存活 → 对 Web 映射发真实 HTTP HEAD
-                // （设备 nginx 必然响应 → 产生云端下行流量 → 云端不判空闲、不静默删会话）
                 var proc = _sshProc;
                 if (proc is null || proc.HasExited)
                 {
-                    try { _keepAliveTimer?.Dispose(); } catch { }
-                    _ = ReconnectAsync();
+                    TriggerReconnect("ssh.exe 进程已退出，自动重连");
                     return;
                 }
+
+                // 纯流量探测：轮换 Web 映射端口发真实 HTTP HEAD（与早期稳定版一致）
                 var webFwds = BoundForwards
                     .Where(kv => kv.Key.Name.Contains("Web", StringComparison.OrdinalIgnoreCase))
                     .Select(kv => kv.Value).ToList();
                 var candidates = webFwds.Count > 0
-                    ? webFwds.Select(p => (Port: p, IsWeb: true)).ToList()
-                    : BoundForwards.Select(kv => (Port: kv.Value, IsWeb: false)).ToList();
+                    ? webFwds : BoundForwards.Values.ToList();
                 if (candidates.Count == 0) return;
-                var (kPort, kIsWeb) = candidates[_kaProbeIdx++ % candidates.Count];
+                var kPort = candidates[_kaProbeIdx++ % candidates.Count];
                 _ = Task.Run(async () =>
                 {
                     try
                     {
                         using var tc = new TcpClient();
-                        await tc.ConnectAsync(IPAddress.Loopback, kPort);
-                        if (kIsWeb)
-                        {
-                            var s = tc.GetStream();
-                            var req = System.Text.Encoding.ASCII.GetBytes(
-                                "HEAD / HTTP/1.0\r\nHost: 127.0.0.1\r\nUser-Agent: BoxLink-KeepAlive\r\n\r\n");
-                            await s.WriteAsync(req, 0, req.Length);
-                            await s.FlushAsync();
-                            // 读一小段响应（真实下行流量），超时忽略
-                            var buf = new byte[512];
-                            try
-                            {
-                                using var link = CancellationTokenSource.CreateLinkedTokenSource();
-                                link.CancelAfter(1200);
-                                await s.ReadAsync(buf, 0, buf.Length, link.Token);
-                            }
-                            catch { }
-                        }
-                        else
-                        {
-                            await Task.Delay(60);
-                        }
+                        using var link = CancellationTokenSource.CreateLinkedTokenSource();
+                        link.CancelAfter(3000);
+                        await tc.ConnectAsync(IPAddress.Loopback, kPort, link.Token);
+                        var s = tc.GetStream();
+                        var req = System.Text.Encoding.ASCII.GetBytes(
+                            "HEAD / HTTP/1.0\r\nHost: 127.0.0.1\r\nUser-Agent: BoxLink-KeepAlive\r\n\r\n");
+                        await s.WriteAsync(req, 0, req.Length, link.Token);
+                        await s.FlushAsync();
+                        // 读一小段响应（真实下行流量），超时忽略——失败不影响任何判定
+                        var buf = new byte[512];
+                        try { await s.ReadAsync(buf, 0, buf.Length, link.Token); } catch { }
                         tc.Close();
                     }
                     catch { }
@@ -451,6 +467,14 @@ public class ProjectTunnelRunner
         }, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
     }
 
+    /// <summary>健康检查发现异常：触发整链路自动重连（幂等：重连中忽略）。</summary>
+    private void TriggerReconnect(string reason)
+    {
+        if (_stopping || _reconnecting) return;
+        Status(reason);
+        _ = ReconnectAsync();
+    }
+
     /// <summary>自动重连：重建隧道 + SSH + 全部端口映射，最多 5 次，间隔 3s。成功后恢复保活。</summary>
     private async Task ReconnectAsync()
     {
@@ -458,6 +482,9 @@ public class ProjectTunnelRunner
         _reconnecting = true;
         try
         {
+            // 停掉旧保活定时器（避免重连多次后定时器累积、探测翻倍）
+            try { _keepAliveTimer?.Dispose(); } catch { }
+            _keepAliveTimer = null;
             for (int attempt = 1; attempt <= 5; attempt++)
             {
                 if (_stopping) return;
@@ -487,7 +514,11 @@ public class ProjectTunnelRunner
                 {
                     Status($"重连失败: {FirstLine(ex.Message)}");
                     if (attempt == 5)
+                    {
+                        // 清理残留监听/进程/会话（否则僵尸监听一直占用隧道端口和映射端口）
+                        await StopAsync();
                         Status($"连续 5 次自动重连失败，已停止重试——请手动重新启动（检查设备在线/运维通道状态）");
+                    }
                     else
                         await Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None);
                 }
