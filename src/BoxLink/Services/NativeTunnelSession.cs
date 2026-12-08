@@ -333,6 +333,26 @@ public class NativeTunnelSession
         catch (ObjectDisposedException) { }   // 看门狗/recvTask 关闭本地连接会中断挂起的读
 
         try { local.Close(); } catch { }
+        // 主动释放会话（msg_type=5 RELEASE_SESSION）：告知云端/设备端立即释放 SSH 中继槽位。
+        // 若不发此帧，设备侧 agent 需数分钟超时才发现会话已死——期间所有新会话握手成功后
+        // 会被云端立即关闭（日志实证：握手成功后 0~2s 即 Closed，连续多次被拒）。
+        // 原软件代理断开时会发送此帧——这是"原软件不断线、新连接秒通"的必要环节。
+        try
+        {
+            if (ws.State == WebSocketState.Open)
+            {
+                using var rel = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
+                rel.CancelAfter(2000);
+                var envelope = string.Format(
+                    "{{\"msg_type\": 5,\"payload_len\": 0,\"msg_id\": \"{0}\",\"timestamp\":{1},\"token\":\"{2}\"}}\r\n\r\n",
+                    Guid.NewGuid().ToString(),
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), sessionToken);
+                await ws.SendAsync(Encoding.UTF8.GetBytes(envelope), WebSocketMessageType.Text, true, rel.Token)
+                    .ConfigureAwait(false);
+                _log.Info($"[native {DeviceName}/{ServiceName}] 已发送会话释放帧（RELEASE_SESSION）");
+            }
+        }
+        catch { /* 会话即将关闭，释放失败无影响 */ }
         try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None); } catch { }
         try { await recvTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
     }

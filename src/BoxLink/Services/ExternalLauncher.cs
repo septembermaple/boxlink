@@ -173,9 +173,12 @@ public class ExternalLauncher
         try
         {
             var ssh = FindWindowsSsh()!;
+            // ServerAliveInterval=10：终端是独立隧道会话，同样受"云端无流量 15s 关会话"约束——
+            // 30s 间隔会在用户不输入时被杀（终端打开后约 15s 即断）。10s 保活 + 120 次容忍：
+            // 用户离开多久终端都保持存活，瞬时抖动也不会断。
             Start("cmd.exe", $"/k title {user}@device  (隧道 127.0.0.1:{port}) && " +
                              $"\"{ssh}\" -i \"{keyPath}\" -o BatchMode=yes -o StrictHostKeyChecking=no " +
-                             $"-o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -p {port} {user}@127.0.0.1");
+                             $"-o UserKnownHostsFile=NUL -o ServerAliveInterval=10 -o ServerAliveCountMax=120 -p {port} {user}@127.0.0.1");
             return true;
         }
         catch (Exception ex)
