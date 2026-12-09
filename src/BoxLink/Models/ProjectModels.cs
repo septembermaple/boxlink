@@ -46,6 +46,10 @@ public class ProjectProfile
 
     public string SshUser { get; set; } = "";
 
+    /// <summary>SSH 转发目标 IP（设备侧视角）。默认 127.0.0.1=设备本机 sshd；
+    /// 可填网关同网段其他内网设备 IP（如 192.168.1.138），SSH 透传到该设备。</summary>
+    public string SshHost { get; set; } = "127.0.0.1";
+
     /// <summary>设备侧 SSH 服务端口（默认 22，可按项目改）。</summary>
     public int SshPort { get; set; } = 22;
 

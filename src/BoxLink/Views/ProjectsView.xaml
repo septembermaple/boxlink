@@ -153,6 +153,10 @@
                     <TextBox Width="150" VerticalAlignment="Center"
                              Text="{Binding SelectedProject.SshPassword, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="明文显示与编辑；保存配置后加密存盘"/>
+                    <TextBlock Text="  SSH主机" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                    <TextBox Width="100" VerticalAlignment="Center"
+                             Text="{Binding SelectedProject.SshHost, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="SSH 转发目标 IP（设备侧视角，默认 127.0.0.1=设备本机；可填网关同网段其他内网设备 IP，如 192.168.1.138）"/>
                     <TextBlock Text="  SSH端口" VerticalAlignment="Center" Margin="8,0,4,0"/>
                     <TextBox Width="55" VerticalAlignment="Center"
                              Text="{Binding SelectedProject.SshPort, UpdateSourceTrigger=PropertyChanged, TargetNullValue=22}"

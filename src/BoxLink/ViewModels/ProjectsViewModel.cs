@@ -71,6 +71,7 @@ public partial class ProjectItemViewModel : ObservableObject
         _address = profile.Address;
         _deviceName = profile.DeviceName;
         _sshUser = profile.SshUser;
+        _sshHost = string.IsNullOrWhiteSpace(profile.SshHost) ? "127.0.0.1" : profile.SshHost;
         _sshPort = profile.SshPort > 0 ? profile.SshPort : 22;
         _sshPassword = profiles.GetSshPassword(profile);
         Forwards = new ObservableCollection<ForwardRuleViewModel>(profile.Forwards.Select(f => new ForwardRuleViewModel(f)));
@@ -112,6 +113,9 @@ public partial class ProjectItemViewModel : ObservableObject
     [ObservableProperty] private string _address;
     [ObservableProperty] private string _deviceName;
     [ObservableProperty] private string _sshUser;
+
+    /// <summary>SSH 转发目标 IP（设备侧视角，默认 127.0.0.1=设备本机；可填网关同网段其他设备）。</summary>
+    [ObservableProperty] private string _sshHost = "127.0.0.1";
 
     /// <summary>设备侧 SSH 服务端口（可按项目改，默认 22）。</summary>
     [ObservableProperty] private int _sshPort;
@@ -197,6 +201,7 @@ public partial class ProjectItemViewModel : ObservableObject
         Profile.Address = Address ?? "";
         Profile.DeviceName = DeviceName ?? "";
         Profile.SshUser = SshUser ?? "";
+        Profile.SshHost = string.IsNullOrWhiteSpace(SshHost) ? "127.0.0.1" : SshHost.Trim();
         Profile.SshPort = SshPort is >= 1 and <= 65535 ? SshPort : 22;
         Profile.Forwards = Forwards
             .Where(f => f.LocalPort > 0 || f.RemotePort > 0)
@@ -222,6 +227,7 @@ public partial class ProjectItemViewModel : ObservableObject
         Address = Profile.Address;
         DeviceName = Profile.DeviceName;
         SshUser = Profile.SshUser;
+        SshHost = string.IsNullOrWhiteSpace(Profile.SshHost) ? "127.0.0.1" : Profile.SshHost;
         SshPassword = GetPasswordDecrypted();
         SshPort = Profile.SshPort > 0 ? Profile.SshPort : 22;
         Forwards.Clear();

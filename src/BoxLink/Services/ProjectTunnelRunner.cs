@@ -114,12 +114,14 @@ public class ProjectTunnelRunner
         Status("开启运维通道…");
         await _client.EnableRemoteDebugAsync(profile.ProductKey, profile.DeviceName, ct);
 
-        // 3. 原生 SSH 隧道（service_type=SSH, 设备侧 SSH 端口按项目配置，默认 22）
+        // 3. 原生 SSH 隧道（service_type=SSH；目标 IP/端口按项目配置——
+        //    SSH主机 默认 127.0.0.1=设备本机，可指向网关同网段其他内网设备）
         var sshPort = profile.SshPort is >= 1 and <= 65535 ? profile.SshPort : 22;
-        Status($"建立 SSH 隧道（设备侧端口 {sshPort}）…");
+        var sshHost = string.IsNullOrWhiteSpace(profile.SshHost) ? "127.0.0.1" : profile.SshHost.Trim();
+        Status($"建立 SSH 隧道（设备侧 {sshHost}:{sshPort}）…");
         var session = new NativeTunnelSession(
             _log, _rpc, profile.ProductKey, profile.DeviceName,
-            "SSH", "SSH", "127.0.0.1", sshPort, SshLocalPort);
+            "SSH", "SSH", sshHost, sshPort, SshLocalPort);
         session.StatusChanged += m => Status($"[隧道] {m}");
         await session.StartAsync();
         Session = session;
